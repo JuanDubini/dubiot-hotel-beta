@@ -41,7 +41,7 @@
       if (!button) {
         button = document.createElement('button');
         button.id = 'pcBackButton'; button.type = 'button'; button.className = 'btn';
-        button.style.cssText = 'margin:0 0 12px;min-height:40px;max-width:100%';
+        button.style.cssText = 'margin:0 0 12px;min-height:40px;max-width:100%;background:#F4B942;color:#102A3A;border:1px solid #D29A28;font-weight:700';
         button.textContent = '← Volver';
         heading.parentElement.insertBefore(button, heading);
         button.addEventListener('click', goBack);
