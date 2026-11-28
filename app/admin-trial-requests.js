@@ -17,7 +17,7 @@
     'Review this user\'s suspended or rejected membership first': 'Revisá el acceso suspendido o rechazado en Administración de usuarios.',
     'Trial request is no longer pending': 'Otra sesión ya revisó esta solicitud. Actualizá la lista.'
   };
-  let client, page, offset = 0, generation = 0;
+  let client, page, offset = 0, generation = 0, managementAvailable = false;
 
   async function rpc(name, args) {
     const { data, error } = await client.rpc(name, args);
@@ -43,6 +43,11 @@
         <button class="btn primary" data-id="${escape(request.id)}" data-decision="activate" ${request.account_confirmed ? '' : 'disabled'}>Activar acceso</button>
         ${request.account_confirmed ? '' : '<span class="muted">Falta que el contacto confirme su cuenta de DubIoT.</span>'}
       </div>` : ''}
+      ${request.status === 'rejected' && managementAvailable ? `<div class="actions">
+        ${request.archived_at ? `<button class="btn" data-id="${escape(request.id)}" data-decision="restore">Restaurar solicitud</button>` : `
+        <button class="btn primary" data-id="${escape(request.id)}" data-decision="reopen">Reabrir solicitud</button>
+        <button class="btn quiet danger" data-id="${escape(request.id)}" data-decision="archive">Eliminar del listado</button>`}
+      </div>` : ''}
       ${request.activated_hotel_name ? `<p>Acceso habilitado para ${escape(request.activated_hotel_name)}</p>` : ''}
     </article>`).join('');
     content.innerHTML = cards + (page.total > pageSize ? `<div class="actions">
@@ -57,19 +62,32 @@
     page = null;
     content.innerHTML = '<p class="panel" role="status">Cargando solicitudes…</p>';
     try {
-      const result = await rpc('platform_admin_trial_requests', { _status: filter.value, _offset: offset });
+      let result;
+      let available = false;
+      if (['rejected','archived'].includes(filter.value)) {
+        try {
+          result = await rpc('platform_admin_rejected_trial_requests', { _archived: filter.value === 'archived', _offset: offset });
+          available = true;
+        } catch (error) {
+          if (error.code !== 'PGRST202' || filter.value === 'archived') throw error;
+          result = await rpc('platform_admin_trial_requests', { _status: 'rejected', _offset: offset });
+        }
+      } else {
+        result = await rpc('platform_admin_trial_requests', { _status: filter.value, _offset: offset });
+      }
       if (version !== generation) return;
       if (offset && !result.requests.length) {
         offset = Math.max(0, offset - pageSize);
         await load();
         return;
       }
+      managementAvailable = available;
       page = result;
       render();
     } catch (error) {
       if (version !== generation) return;
       content.innerHTML = `<p class="panel" role="alert">${error.code === 'PGRST202'
-        ? 'La base de datos todavía no tiene instalada la bandeja de solicitudes.'
+        ? (filter.value === 'archived' ? 'El archivo de solicitudes todavía no está habilitado en la base de datos.' : 'La base de datos todavía no tiene instalada la bandeja de solicitudes.')
         : 'No se pudieron cargar las solicitudes. Verificá tu sesión de administrador y actualizá.'}</p>`;
     }
   }
@@ -170,6 +188,18 @@
       activate(request);
       return;
     }
+    if (['reopen','archive','restore'].includes(decision)) {
+      const actions = {
+        reopen: ['Reabrir solicitud', 'La solicitud volverá a Pendientes. No se activará ningún hotel.', 'Confirmar reapertura'],
+        archive: ['Eliminar del listado', 'La solicitud se archivará. Podrás recuperarla desde Archivadas y se conservará la auditoría.', 'Confirmar eliminación del listado'],
+        restore: ['Restaurar solicitud', 'La solicitud volverá a Rechazadas.', 'Confirmar restauración']
+      };
+      const [title, message, label] = actions[decision];
+      showDialog(title, `<p>${escape(request.hotel_name || request.email)}</p><p>${message}</p>`, label,
+        () => rpc('platform_admin_manage_rejected_trial_request', { _id: request.id, _action: decision }));
+      return;
+    }
+    if (!['approved','rejected'].includes(decision)) return;
     const accepting = decision === 'approved';
     showDialog(accepting ? 'Aprobar solicitud' : 'Rechazar solicitud',
       `<p>${escape(request.hotel_name || request.email)}</p>${accepting ? '<p>La solicitud queda aprobada para que después habilites el acceso.</p>' : ''}`,
