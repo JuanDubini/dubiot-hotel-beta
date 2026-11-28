@@ -63,11 +63,11 @@
     content.innerHTML = '<p class="panel" role="status">Cargando solicitudes…</p>';
     try {
       let result;
-      managementAvailable = false;
+      let available = false;
       if (['rejected','archived'].includes(filter.value)) {
         try {
           result = await rpc('platform_admin_rejected_trial_requests', { _archived: filter.value === 'archived', _offset: offset });
-          managementAvailable = true;
+          available = true;
         } catch (error) {
           if (error.code !== 'PGRST202' || filter.value === 'archived') throw error;
           result = await rpc('platform_admin_trial_requests', { _status: 'rejected', _offset: offset });
@@ -81,12 +81,13 @@
         await load();
         return;
       }
+      managementAvailable = available;
       page = result;
       render();
     } catch (error) {
       if (version !== generation) return;
       content.innerHTML = `<p class="panel" role="alert">${error.code === 'PGRST202'
-        ? 'La base de datos todavía no tiene instalada la bandeja de solicitudes.'
+        ? (filter.value === 'archived' ? 'El archivo de solicitudes todavía no está habilitado en la base de datos.' : 'La base de datos todavía no tiene instalada la bandeja de solicitudes.')
         : 'No se pudieron cargar las solicitudes. Verificá tu sesión de administrador y actualizá.'}</p>`;
     }
   }
