@@ -11,6 +11,111 @@
   <header class="top top-with-help"><a class="brand" href="./"><img src="dubiot-logo-hotel.png" alt="DubIoT"><span><b>DubIoT</b><small>HOTEL OPERATIONS · PANEL DE PC</small></span></a><div class="help-top-actions"><a class="btn quiet help-menu-link" href="./ayuda.html">Ayuda y Manual</a><div id="session"></div></div></header>
   <main id="root" class="wrap"><section class="loading-view"><div class="loading-line"></div><h1>Preparando el panel de PC</h1><p>Conectando con el hotel y sincronizando la información…</p><div class="loading-cards"><i></i><i></i><i></i></div></section></main>
   <div id="toast" role="status" class="toast"></div>
+  <script>
+  (() => {
+    const root = document.getElementById('root');
+    if (!root || document.body.dataset.appMode !== 'panel') return;
+    const history = [];
+    let identity = '', dirty = false, returning = false, lastHeading = null;
+    const context = () => window.DubIoTApp?.context?.();
+    function current() {
+      const c = context();
+      if (!c?.user || !c?.hotel || root.classList.contains('auth-layout')) return null;
+      const h = root.querySelector('h1');
+      if (!h || root.querySelector('.loading-view')) return null;
+      if (root.querySelector('#assetForm')) return {key:'new', label:'Registrar activo'};
+      if (root.querySelector('#eventForm') && c.activeAsset) return {key:'asset', id:c.activeAsset.id, label:'Ficha del activo'};
+      if (root.querySelector('#orderStatus')) return {key:'orders', label:'Órdenes de trabajo'};
+      if (root.querySelector('#addCategoryForm')) return {key:'settings', label:'Configuración'};
+      const labels = {dashboard:'Resumen',assets:'Activos',maintenance:'Verificar controles',team:'Personal'};
+      return {key:labels[c.activeView] ? c.activeView : 'dashboard',label:labels[c.activeView] || 'Resumen'};
+    }
+    const equal = (a,b) => a?.key === b?.key && a?.id === b?.id;
+    function sync() {
+      const c = context(), nextIdentity = c?.user && c?.hotel ? c.user.id + ':' + c.hotel.id : '';
+      if (nextIdentity !== identity) { history.length = 0; dirty = false; identity = nextIdentity; }
+      const route = current(), heading = root.querySelector('h1');
+      if (!route || !heading) return;
+      if (lastHeading !== heading) { dirty = false; lastHeading = heading; }
+      let button = root.querySelector('#pcBackButton');
+      if (!button) {
+        button = document.createElement('button');
+        button.id = 'pcBackButton'; button.type = 'button'; button.className = 'btn';
+        button.style.cssText = 'margin:0 0 12px;min-height:40px;max-width:100%';
+        button.textContent = '← Volver';
+        heading.parentElement.insertBefore(button, heading);
+        button.addEventListener('click', goBack);
+      }
+      const previous = [...history].reverse().find(entry => !equal(entry, route) && entry.key !== 'new');
+      button.disabled = !previous && route.key === 'dashboard';
+      button.title = previous ? 'Volver a ' + previous.label : route.key === 'dashboard' ? 'Estás en el resumen inicial' : 'Volver al resumen';
+    }
+    function activate(route) {
+      const c = context();
+      if (!c) return;
+      if (route.key === 'asset') {
+        const asset = c.assets.find(a => a.id === route.id);
+        if (asset) { window.DubIoTApp.showAsset(asset); return; }
+        route = {key:'assets'};
+      }
+      const isSprint = ['orders','settings'].includes(route.key);
+      const selector = isSprint ? '[data-sprint-section="' + route.key + '"]' : '[data-tab="' + route.key + '"], [data-detail-tab="' + route.key + '"]';
+      if (isSprint && !root.querySelector('.pc-main')) {
+        const dashboard = root.querySelector('[data-tab="dashboard"], [data-detail-tab="dashboard"]');
+        if (dashboard) dashboard.click(); else window.DubIoTApp.setView('dashboard');
+      }
+      const existing = root.querySelector(selector);
+      if (existing) { existing.click(); return; }
+      // Use the existing delegated panel router when a form has no navigation bar.
+      const trigger = document.createElement('button');
+      trigger.hidden = true; trigger.type = 'button';
+      trigger.dataset.sprintSection = route.key;
+      document.body.append(trigger);
+      if (['dashboard','assets','maintenance','orders','settings'].includes(route.key)) trigger.click();
+      else window.DubIoTApp.setView(route.key);
+      trigger.remove();
+    }
+    function goBack() {
+      const route = current();
+      if (!route) return;
+      if (dirty && !window.confirm('Hay cambios sin guardar. ¿Querés volver sin guardarlos?')) return;
+      let previous;
+      while (history.length && !previous) {
+        const candidate = history.pop();
+        if (!equal(candidate, route) && candidate.key !== 'new') previous = candidate;
+      }
+      if (!previous && route.key === 'dashboard') return;
+      previous ||= {key:route.key === 'asset' || route.key === 'new' ? 'assets' : 'dashboard'};
+      returning = true; dirty = false;
+      try {
+        if (location.hash.startsWith('#asset=')) window.history.replaceState(null,'',location.pathname + location.search);
+        activate(previous);
+      } finally { returning = false; }
+      requestAnimationFrame(sync);
+    }
+    root.addEventListener('input', e => { if(e.target.closest('form')) dirty = true; });
+    root.addEventListener('change', e => { if(e.target.closest('form')) dirty = true; });
+    // Capture the screen before existing delegated navigation handlers run.
+    document.addEventListener('click', e => {
+      if (returning || !root.contains(e.target)) return;
+      const target = e.target.closest('[data-tab],[data-detail-tab],[data-goto],[data-sprint-section],[data-sprint-back],[data-view],#newAsset,#emptyNew,#backAssets,#cancelAsset');
+      if (!target) return;
+      const route = current();
+      if (!route) return;
+      if (!equal(history[history.length - 1], route)) history.push(route);
+      if (history.length > 50) history.shift();
+      dirty = false;
+    }, true);
+    let pending = false;
+    const observer = new MutationObserver(() => {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(() => { pending = false; sync(); });
+    });
+    observer.observe(root,{childList:true,subtree:true});
+    sync();
+  })();
+  </script>
   <script src="qrcode.js?v=qr20261120"></script>
   <script src="supabase-config.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
