@@ -9,6 +9,8 @@
   const sourceLabels = {manual:'Manual',control:'Control',sensor:'Sensor',preventive:'Preventivo',request:'Solicitud'};
   const resultLabels = {ok:'Correcto',observation:'Con observación',failure:'Falla encontrada',not_done:'No realizado'};
   let orders=[], categories=[], checkTypes=[], schemaReady=false, activeSection='', boardMode=false, orderFilter={status:'',priority:'',assignee:'',overdue:false}, queueCount=0, dbPromise;
+  const controlAttempts = new WeakMap();
+  let focusedOrder = '';
   const priorityRank = {urgent:0,high:1,medium:2,low:3};
   const app = () => window.DubIoTApp;
   const ctx = () => app()?.context?.();
@@ -69,7 +71,11 @@
   async function sendItem(item){
     const c=ctx(),sb=c.sb;
     if(item.kind==='daily_check'){
-      const {error}=await sb.from('daily_checks').insert(item.payload);if(error)throw error;return;
+      const checks=sb.from('daily_checks');
+      const {error}=await (item.payload.id
+        ? checks.upsert(item.payload,{onConflict:'id',ignoreDuplicates:true})
+        : checks.insert(item.payload));
+      if(error)throw error;return;
     }
     if(item.kind==='history'){
       const payload={...item.payload};
@@ -195,6 +201,37 @@
   }
   function ensurePanelMenu(){if(ctx()?.mode!=='panel')return;const root=$('#root');if(!root||root.querySelector('.sprint2-form-nav'))return;const nav=document.createElement('nav');nav.className='desktop-nav sprint2-form-nav';nav.innerHTML=`<a class="brand" href="./panel.html"><img src="dubiot-logo-hotel.png" alt=""><span><b>DubIoT</b><small>HOTEL OPERATIONS · PANEL DE PC</small></span></a><div class="desktop-tabs"><button class="navtab" data-sprint-section="dashboard">Resumen</button><button class="navtab" data-sprint-back="assets">Activos</button><button class="navtab" data-sprint-back="maintenance">Verificar controles</button><button class="navtab" data-sprint-section="orders">Órdenes de trabajo</button>${app()?.canManageTeam?.()?'<button class="navtab" data-sprint-section="settings">Configuración</button>':''}</div><a class="btn" href="./beta.html">Abrir app de campo ↗</a>`;root.prepend(nav);}
   function showClearSearch(){const s=$('#search');if(!s)return;const root=s.closest('.toolbar,.field-assets-head');if(!root||root.querySelector('[data-clear-search]'))return;const b=document.createElement('button');b.className='btn';b.dataset.clearSearch='1';b.textContent='Limpiar búsqueda';b.onclick=()=>{s.value='';s.dispatchEvent(new Event('input',{bubbles:true}));s.dispatchEvent(new Event('change',{bubbles:true}));};root.append(b);}
+  function showControlOrderLinks(){
+    const c=ctx();
+    if(c?.mode!=='panel'||c.activeView!=='maintenance'||activeSection)return;
+    for(const action of $('.verification-list [data-verify]')){
+      const row=action.closest('.verification-row');
+      if(!row||row.querySelector('[data-control-links]'))continue;
+      const check=c.dailyChecks.find(item=>item.id===action.dataset.verify);
+      if(!check)continue;
+      const asset=c.assets.find(item=>item.id===check.equipment_id);
+      const order=orders.find(item=>item.source==='control'&&item.source_record_id===check.id);
+      if(!asset&&!order)continue;
+      const links=document.createElement('div');
+      links.className='actions';
+      links.dataset.controlLinks='';
+      const add=(label,handler)=>{
+        const button=document.createElement('button');
+        button.type='button';
+        button.className='btn';
+        button.textContent=label;
+        button.onclick=handler;
+        links.append(button);
+      };
+      if(asset)add('Abrir ficha del activo',()=>app()?.showAsset?.(asset));
+      if(order)add('Abrir orden vinculada',()=>{
+        focusedOrder=order.id;
+        boardMode=false;
+        route('orders',{status:'',priority:'',assignee:'',overdue:false});
+      });
+      row.append(links);
+    }
+  }
   function showEmptyActions(){
     if(ctx()?.mode==='panel'&&activeSection===''&&app()?.context?.().activeView==='maintenance'){
       const section=$('.verification-list');if(section&&!section.querySelector('[data-first-check]')&&/no hay controles pendientes/i.test(section.textContent)){const b=document.createElement('a');b.href='./beta.html';b.className='btn primary';b.dataset.firstCheck='1';b.textContent='Cargar primer control';section.append(b);}
@@ -226,7 +263,7 @@
       if(o.status==='resolved')actions+=`<button class="btn primary" data-order-action="verify" data-id="${esc(o.id)}">Verificar y cerrar</button>`;
       else if(o.status!=='verified')actions+=`<select class="input order-assignee" data-order-assignee="${esc(o.id)}"><option value="">Sin asignar</option>${c.members.filter(m=>m.role==='technician'&&m.status==='active').map(m=>`<option value="${esc(m.user_id)}" ${o.assigned_to===m.user_id?'selected':''}>${esc(m.full_name)}</option>`).join('')}</select><button class="btn" data-order-action="assign" data-id="${esc(o.id)}">Guardar asignación</button>`;
     }
-    return `<article class="order-card ${overdue(o)?'is-overdue':''}"><div class="order-top"><span class="badge ${esc(o.priority)}">${esc(priorityLabels[o.priority]||o.priority)}</span><span class="badge ${esc(o.status)}">${esc(orderStatusLabels[o.status]||o.status)}</span></div><h3>${esc(o.title)}</h3><p>${esc(asset?.name||'Activo eliminado')} · ${esc(asset?.location||'')}</p><p class="muted">${esc(o.description||'Sin detalle')}</p><div class="order-meta"><span>${esc(sourceLabels[o.source]||o.source)}</span><span>${esc(assignee?.full_name||'Sin asignar')}</span><span>${o.due_at?`Vence ${esc(new Date(o.due_at).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short'}))}`:'Sin vencimiento'}</span>${overdue(o)?'<b class="danger">Vencida</b>':''}</div>${o.notes?`<p class="muted">Notas: ${esc(o.notes)}</p>`:''}<div class="actions">${actions}</div></article>`;
+    return `<article data-work-order-id="${esc(o.id)}" class="order-card ${overdue(o)?'is-overdue':''}"><div class="order-top"><span class="badge ${esc(o.priority)}">${esc(priorityLabels[o.priority]||o.priority)}</span><span class="badge ${esc(o.status)}">${esc(orderStatusLabels[o.status]||o.status)}</span></div><h3>${esc(o.title)}</h3><p>${esc(asset?.name||'Activo eliminado')} · ${esc(asset?.location||'')}</p><p class="muted">${esc(o.description||'Sin detalle')}</p><div class="order-meta"><span>${esc(sourceLabels[o.source]||o.source)}</span><span>${esc(assignee?.full_name||'Sin asignar')}</span><span>${o.due_at?`Vence ${esc(new Date(o.due_at).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short'}))}`:'Sin vencimiento'}</span>${overdue(o)?'<b class="danger">Vencida</b>':''}</div>${o.notes?`<p class="muted">Notas: ${esc(o.notes)}</p>`:''}<div class="actions">${actions}</div></article>`;
   }
   function filteredOrders(){
     const c=ctx(),technician=!c.canManage();let list=orders;
@@ -248,6 +285,11 @@
     main.innerHTML=`<div class="row mobile-stack"><div><p class="muted">DubIoT · ${esc(c.hotel.name)}</p><h1>${c.canManage()?'Órdenes de trabajo':'Mis tareas de hoy'}</h1><p>${c.canManage()?'Asigná, priorizá y seguí el trabajo del hotel.':'Órdenes asignadas a tu usuario, ordenadas por prioridad y vencimiento.'}</p></div>${c.canManage()?'<span class="badge">'+orders.length+' órdenes</span>':''}</div>${!schemaReady?'<div class="notice">Falta aplicar la migración 007 para habilitar órdenes y catálogos.</div>':''}${c.canManage()?create:''}${filters}${content}`;
     $('#orderStatus')?.addEventListener('change',e=>{orderFilter.status=e.target.value;renderOrders();});$('#orderPriority')?.addEventListener('change',e=>{orderFilter.priority=e.target.value;renderOrders();});$('#orderAssignee')?.addEventListener('change',e=>{orderFilter.assignee=e.target.value;renderOrders();});$('#orderOverdue')?.addEventListener('change',e=>{orderFilter.overdue=e.target.checked;renderOrders();});$('#toggleBoard')?.addEventListener('click',()=>{boardMode=!boardMode;renderOrders();});$('#clearOrderFilters')?.addEventListener('click',()=>{orderFilter={status:'',priority:'',assignee:'',overdue:false};renderOrders();});$('#exportOrders')?.addEventListener('click',exportOrdersCsv);
     $('#newOrderForm')?.addEventListener('submit',createOrder);
+    if(focusedOrder){
+      const card=$(`[data-work-order-id="${CSS.escape(focusedOrder)}"]`,main);
+      focusedOrder='';
+      if(card){card.tabIndex=-1;card.focus();card.scrollIntoView({block:'center'});}
+    }
   }
   function exportOrdersCsv(){
     const rows=[['Activo','Ubicación','Orden','Prioridad','Estado','Asignado a','Vencimiento','Inicio','Resolución','Minutos','Detalle']];
@@ -361,19 +403,62 @@
     const image=new Image();image.onload=()=>{const canvas=$('#qrCanvas'),cx=canvas.getContext('2d',{willReadFrequently:true});canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;cx.drawImage(image,0,0);const code=window.jsQR(cx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,{inversionAttempts:'attemptBoth'});if(code)openScannedAsset(code.data);else $('#scanMessage').textContent='No encontramos un QR legible en esa imagen.';URL.revokeObjectURL(image.src);};image.src=URL.createObjectURL(file);
   }
 
-  async function saveControlOfflineAware(e){
-    e.preventDefault();const c=ctx(),f=e.currentTarget,b=e.submitter,v=Object.fromEntries(new FormData(f));b.disabled=true;
-    try{
-      if(v.check_name==='__other__'){
-        const name=$('#newCheckType',f)?.value.trim();if(!name)throw new Error('Elegí un tipo de control');
-        if(!c.canManageTeam())throw new Error('Solo el responsable puede agregar tipos de control');await addCatalog('check_types',name);v.check_name=name;
-      }
-      const payload={hotel_id:c.hotel.id,equipment_id:v.equipment_id,check_name:v.check_name.trim(),result:v.result,notes:v.notes.trim(),checked_by:c.user.id};
-      const result=await queueOrSend('daily_check',payload,null);toast(result.queued?'Control guardado en la cola; se enviará cuando vuelva la conexión':'Control enviado al panel de PC para verificación');f.reset();if(!result.queued)await app().load();
-    }catch(error){fail(error,'No se pudo guardar el control diario.');b.disabled=false;}
+  function showControlStatus(form,message){
+    let status=form.nextElementSibling;
+    if(!status?.matches('[data-control-status]')){
+      status=document.createElement('p');
+      status.dataset.controlStatus='';
+      status.setAttribute('role','status');
+      form.after(status);
+    }
+    status.textContent=message;
   }
+
+  async function saveControlOfflineAware(form,button){
+    if(button.disabled)return;
+    const c=ctx(),values=new FormData(form);
+    button.disabled=true;
+    showControlStatus(form,'Guardando control…');
+    try{
+      let name=String(values.get('check_name')||'').trim();
+      if(name==='__other__'){
+        name=$('#newCheckType',form)?.value.trim();
+        if(!name)throw new Error('Ingresá el nombre del tipo de control.');
+        if(!c.canManageTeam())throw new Error('Solo el responsable puede agregar tipos de control.');
+        const existing=checkTypes.find(item=>item.name.toLowerCase()===name.toLowerCase());
+        if(existing)name=existing.name;
+        else await addCatalog('check_types',name);
+      }
+      if(!name||!values.get('equipment_id'))throw new Error('Elegí un activo y un tipo de control.');
+      const payload={hotel_id:c.hotel.id,equipment_id:values.get('equipment_id'),check_name:name,
+        result:values.get('result'),notes:String(values.get('notes')||'').trim(),checked_by:c.user.id};
+      const signature=JSON.stringify(payload);
+      let attempt=controlAttempts.get(form);
+      if(attempt?.signature!==signature){
+        attempt={signature,id:crypto.randomUUID()};
+        controlAttempts.set(form,attempt);
+      }
+      const result=await queueOrSend('daily_check',{...payload,id:attempt.id},null);
+      controlAttempts.delete(form);
+      const message=result.queued?'Control pendiente de sincronización.':'Control registrado y enviado a verificación.';
+      form.reset();
+      form.elements.check_name.dispatchEvent(new Event('change'));
+      showControlStatus(form,message);
+      toast(message);
+      if(!result.queued){
+        try{await app().load();}
+        catch(error){console.warn('No se pudo actualizar la vista tras registrar el control',error);}
+        const current=$('#dailyCheckForm');
+        if(current)showControlStatus(current,message);
+      }
+    }catch(error){
+      showControlStatus(form,'No se pudo guardar el control. Revisá los datos y reintentá.');
+      fail(error,'No se pudo guardar el control diario.');
+    }finally{button.disabled=false;}
+  }
+
   function interceptForms(e){
-    if(e.target?.id==='dailyCheckForm'){e.preventDefault();e.stopImmediatePropagation();saveControlOfflineAware(e);return;}
+    if(e.target?.id==='dailyCheckForm'){e.preventDefault();e.stopImmediatePropagation();const button=e.submitter||e.target.querySelector('button:not([type]),button[type="submit"]');if(button)saveControlOfflineAware(e.target,button);return;}
     if(['assetForm','editAssetForm'].includes(e.target?.id)){
       const f=e.target,cat=f.elements.category,submitter=e.submitter;if(f.dataset.sprintSavingOther==='1'){delete f.dataset.sprintSavingOther;return;}
       if(cat?.value==='__other__'){
@@ -392,7 +477,7 @@
     const c=ctx();if(!c?.hotel?.id)return;
     if (c.mode === 'panel') addPanelNav();
     await refreshData();updateConnection();refreshDashboardKpis();
-    enhanceCatalogs();statusIndicator();showEmptyActions();if(c.activeView==='assets')showClearSearch();
+    enhanceCatalogs();statusIndicator();showEmptyActions();showControlOrderLinks();if(c.activeView==='assets')showClearSearch();
     if(c.mode==='panel'){if(activeSection==='orders')renderOrders();else if(activeSection==='settings')renderSettings();}
     else {if(activeSection==='orders')renderFieldOrders();else{scanButton();fieldTaskBlock();}}
   }
