@@ -216,7 +216,7 @@
   }
   const overdue = o => o.due_at&&new Date(o.due_at)<new Date()&&!['verified','resolved'].includes(o.status);
   function orderCard(o,field=false){
-    const c=ctx(),asset=c.assets.find(a=>a.id===o.asset_id),technician=!c.canManage(),assignee=c.members.find(m=>m.user_id===o.assigned_to);
+    const c=ctx(),asset=c.assets.find(a=>a.id===o.asset_id),technician=c.membership?.role==='technician',assignee=c.members.find(m=>m.user_id===o.assigned_to);
     const photoInput=field&&technician?`<label class="photo-prompt">Foto de resolución (obligatoria)<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" data-order-photo="${esc(o.id)}"></label>`:'';
     let actions='';
     if(field&&technician){
@@ -229,8 +229,8 @@
     return `<article class="order-card ${overdue(o)?'is-overdue':''}"><div class="order-top"><span class="badge ${esc(o.priority)}">${esc(priorityLabels[o.priority]||o.priority)}</span><span class="badge ${esc(o.status)}">${esc(orderStatusLabels[o.status]||o.status)}</span></div><h3>${esc(o.title)}</h3><p>${esc(asset?.name||'Activo eliminado')} · ${esc(asset?.location||'')}</p><p class="muted">${esc(o.description||'Sin detalle')}</p><div class="order-meta"><span>${esc(sourceLabels[o.source]||o.source)}</span><span>${esc(assignee?.full_name||'Sin asignar')}</span><span>${o.due_at?`Vence ${esc(new Date(o.due_at).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short'}))}`:'Sin vencimiento'}</span>${overdue(o)?'<b class="danger">Vencida</b>':''}</div>${o.notes?`<p class="muted">Notas: ${esc(o.notes)}</p>`:''}<div class="actions">${actions}</div></article>`;
   }
   function filteredOrders(){
-    const c=ctx(),technician=!c.canManage();let list=orders;
-    if(technician)list=list.filter(o=>o.assigned_to===c.user.id);
+    const c=ctx(),technician=c.membership?.role==='technician';let list=orders;
+    if(!c.canManage())list=list.filter(o=>o.assigned_to===c.user.id);
     if(orderFilter.status==='active')list=list.filter(o=>!['verified','resolved'].includes(o.status));
     else if(orderFilter.status)list=list.filter(o=>o.status===orderFilter.status);
     if(orderFilter.priority)list=list.filter(o=>o.priority===orderFilter.priority);
@@ -281,7 +281,7 @@
   }
 
   function fieldTaskBlock(){
-    const c=ctx();if(c?.mode!=='field')return;
+    const c=ctx();if(c?.mode!=='field'||c.membership?.role==='staff')return;
     const container=$('.field-layout');if(!container||$('#myWorkOrders'))return;
     const mine=orderByPriority(orders.filter(o=>o.assigned_to===c.user.id&&!['verified','resolved'].includes(o.status)));
     const section=document.createElement('section');section.id='myWorkOrders';section.className='panel my-work-orders';
